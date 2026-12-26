@@ -47,18 +47,19 @@ RegisterNetEvent('thermite:UseThermite', function()
         if dist < 1.5 then
             if CurrentCops >= config.minThermitePolice then
                 if not powerStationConfig[closestStation].hit then
+                    currentStation = closestStation
+                    currentGate = 0
                     lib.playAnim(cache.ped, 'weapon@w_sp_jerrycan', 'fire', 3.0, 3.9, 180, 49, 0, false, false, false)
                     SetNuiFocus(true, true)
                     SendNUIMessage({
                         action = 'openThermite',
                         amount = math.random(5, 10),
                     })
-                    currentStation = closestStation
                 else
                     exports.qbx_core:Notify(locale('error.fuses_already_blown'), 'error')
                 end
             else
-                exports.qbx_core:Notify(locale('error.minium_police_required', {police = config.minThermitePolice}), 'error')
+                exports.qbx_core:Notify(locale('error.minimum_police_required', config.minThermitePolice), 'error')
             end
         end
     elseif CurrentThermiteGate ~= 0 then
@@ -67,6 +68,7 @@ RegisterNetEvent('thermite:UseThermite', function()
         end
         TriggerServerEvent('evidence:server:CreateFingerDrop', pos)
         if CurrentCops >= config.minThermitePolice then
+            currentStation = 0
             currentGate = CurrentThermiteGate
             lib.playAnim(cache.ped, 'weapon@w_sp_jerrycan', 'fire', 3.0, 3.9, -1, 49, 0, false, false, false)
             SetNuiFocus(true, true)
@@ -75,7 +77,7 @@ RegisterNetEvent('thermite:UseThermite', function()
                 amount = math.random(5, 10),
             })
         else
-            exports.qbx_core:Notify(locale('error.minium_police_required', {police = config.minThermitePolice}), 'error')
+            exports.qbx_core:Notify(locale('error.minimum_police_required', config.minThermitePolice), 'error')
         end
     end
 end)
@@ -102,25 +104,25 @@ RegisterNUICallback('thermitefailed', function(_, cb)
 end)
 
 RegisterNUICallback('thermitesuccess', function(_, cb)
+    local station, gate = currentStation, currentGate
     local success = lib.callback.await('thermite:server:check', false, true)
     if success then
         ClearPedTasks(cache.ped)
         local time = 3
         local coords = GetEntityCoords(cache.ped)
         while time > 0 do
-            exports.qbx_core:Notify(locale('general.thermite_detonating_in_seconds', {time = time}))
+            exports.qbx_core:Notify(locale('general.thermite_detonating_in_seconds', time))
             Wait(1000)
             time -= 1
         end
         local randTime = math.random(10000, 15000)
         createFire(coords, randTime)
-        if currentStation ~= 0 then
+        if station ~= 0 then
             exports.qbx_core:Notify(locale('success.fuses_are_blown'), 'success')
-            TriggerServerEvent('qbx_bankrobbery:server:SetStationStatus', currentStation, true)
-        elseif currentGate ~= 0 then
+            TriggerServerEvent('qbx_bankrobbery:server:SetStationStatus', station, true)
+        elseif gate ~= 0 then
             exports.qbx_core:Notify(locale('success.door_has_opened'), 'success')
-            TriggerServerEvent('qbx_bankrobbery:server:OpenGate', currentGate, false)
-            currentGate = 0
+            TriggerServerEvent('qbx_bankrobbery:server:OpenGate', gate, false)
         end
     end
     cb('ok')
@@ -128,6 +130,7 @@ end)
 
 RegisterNUICallback('closethermite', function(_, cb)
     SetNuiFocus(false, false)
+    StopAnimTask(cache.ped, 'weapon@w_sp_jerrycan', 'fire', 1.0)
     cb('ok')
 end)
 

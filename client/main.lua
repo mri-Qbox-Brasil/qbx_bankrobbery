@@ -2,6 +2,7 @@ local config = require 'config.client'
 local sharedConfig = require 'config.shared'
 isLoggedIn = LocalPlayer.state.isLoggedIn
 isDrilling = false
+local isStressActive = false
 
 function DropFingerprint()
     if qbx.isWearingGloves() then return end
@@ -16,11 +17,20 @@ AddEventHandler('onResourceStop', function(resource)
     ResetBankDoors()
 end)
 
+-- in place, because the other client files hold references to the nested tables
+local function copyInto(target, values)
+    for k, v in pairs(values) do
+        if type(v) == 'table' and type(target[k]) == 'table' then
+            copyInto(target[k], v)
+        else
+            target[k] = v
+        end
+    end
+end
+
 RegisterNetEvent('QBCore:Client:OnPlayerLoaded', function()
     local config1, config2, config3 = lib.callback.await('qbx_bankrobbery:server:GetConfig', false)
-    sharedConfig.powerStations = config1
-    sharedConfig.bigBanks = config2
-    sharedConfig.smallBanks = config3
+    copyInto(sharedConfig, {powerStations = config1, bigBanks = config2, smallBanks = config3})
     ResetBankDoors()
     isLoggedIn = true
 end)
@@ -59,7 +69,15 @@ end)
 function OpenLocker(bankId, lockerId) -- Globally Used
     local pos = GetEntityCoords(cache.ped)
     DropFingerprint()
-    TriggerServerEvent('qbx_bankrobbery:server:setLockerState', bankId, lockerId, 'isBusy', true)
+    local canDrill = type(bankId) == 'number' or exports.ox_inventory:Search('count', 'drill') > 0
+    if canDrill then
+        isDrilling = true
+        if not lib.callback.await('qbx_bankrobbery:server:claimLocker', false, bankId, lockerId) then
+            isDrilling = false
+            exports.qbx_core:Notify(locale('error.safe_unavailable'), 'error')
+            return
+        end
+    end
     if bankId == 'paleto' then
         local hasItem = exports.ox_inventory:Search('count', 'drill') > 0
         if hasItem then
@@ -106,6 +124,7 @@ function OpenLocker(bankId, lockerId) -- Globally Used
         else
             exports.qbx_core:Notify(locale('error.safe_too_strong'), 'error')
             TriggerServerEvent('qbx_bankrobbery:server:setLockerState', bankId, lockerId, 'isBusy', false)
+            isDrilling = false
         end
     elseif bankId == 'pacific' then
         local hasItem = exports.ox_inventory:Search('count', 'drill') > 0
@@ -152,6 +171,7 @@ function OpenLocker(bankId, lockerId) -- Globally Used
         else
             exports.qbx_core:Notify(locale('error.safe_too_strong'), 'error')
             TriggerServerEvent('qbx_bankrobbery:server:setLockerState', bankId, lockerId, 'isBusy', false)
+            isDrilling = false
         end
     else
         isDrilling = true
@@ -187,11 +207,16 @@ function OpenLocker(bankId, lockerId) -- Globally Used
             end)
         end
     end
+    if isStressActive then return end
+    isStressActive = true
     CreateThread(function()
+        local isStressNotified = false
         while isDrilling do
-            TriggerServerEvent('hud:server:GainStress', math.random(4, 8))
+            TriggerServerEvent('hud:server:GainStress', math.random(4, 8), isStressNotified)
+            isStressNotified = true
             Wait(10000)
         end
+        isStressActive = false
     end)
 end
 
