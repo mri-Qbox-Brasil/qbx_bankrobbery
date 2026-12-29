@@ -3,7 +3,7 @@ game 'gta5'
 
 description 'qbx_bankrobbery'
 repository 'https://github.com/Qbox-project/qbx_bankrobbery'
-version '1.0.0'
+version '1.0.1'
 
 ui_page 'html/index.html'
 
