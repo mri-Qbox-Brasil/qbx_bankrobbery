@@ -22,7 +22,7 @@ RegisterNetEvent('qbx_bankrobbery:UseBankcardB', function()
     local isBusy = lib.callback.await('qbx_bankrobbery:server:isRobberyActive', false)
     if isBusy then return exports.qbx_core:Notify(locale('error.security_lock_active'), 'error', 5500) end
 
-    if CurrentCops < config.minPacificPolice then return exports.qbx_core:Notify(locale('error.minimum_police_required', {police = config.minPacificPolice}), 'error') end
+    if CurrentCops < config.minPacificPolice then return exports.qbx_core:Notify(locale('error.minimum_police_required', config.minPacificPolice), 'error') end
     if pacificConfig.isOpened then return exports.qbx_core:Notify(locale('error.bank_already_open'), 'error') end
 
     if lib.progressBar({
@@ -43,10 +43,11 @@ RegisterNetEvent('qbx_bankrobbery:UseBankcardB', function()
         }
     }) then
         TriggerServerEvent('qbx_bankrobbery:server:removeBankCard', '02')
-        TriggerServerEvent('qbx_bankrobbery:server:OpenGate', 6, false)
+        TriggerServerEvent('qbx_bankrobbery:server:OpenGate', 'BigBankRedCardDoor', false)
         if copsCalled or not pacificConfig.alarm then return end
         TriggerServerEvent('qbx_bankrobbery:server:callCops', 'pacific', 0, pacificConfig.coords)
         copsCalled = true
+        SetTimeout(60000 * config.outlawCooldown, function() copsCalled = false end)
     else
         exports.qbx_core:Notify(locale('error.cancel_message'), 'error')
     end
@@ -84,6 +85,7 @@ RegisterNetEvent('electronickit:UseElectronickit', function()
                         if copsCalled or not pacificConfig.alarm then return end
                         TriggerServerEvent('qbx_bankrobbery:server:callCops', 'pacific', 0, pos)
                         copsCalled = true
+                        SetTimeout(60000 * config.outlawCooldown, function() copsCalled = false end)
                     else
                         exports.qbx_core:Notify(locale('error.cancel_message'), 'error')
                     end
@@ -94,7 +96,7 @@ RegisterNetEvent('electronickit:UseElectronickit', function()
                 exports.qbx_core:Notify(locale('error.bank_already_open'), 'error')
             end
         else
-            exports.qbx_core:Notify(locale('error.minimum_police_required', {police = config.minPacificPolice}), 'error')
+            exports.qbx_core:Notify(locale('error.minimum_police_required', config.minPacificPolice), 'error')
         end
     else
         exports.qbx_core:Notify(locale('error.security_lock_active'), 'error', 5500)
@@ -221,7 +223,7 @@ CreateThread(function()
                         if CurrentCops >= config.minPacificPolice then
                             OpenLocker('pacific', currentLocker)
                         else
-                            exports.qbx_core:Notify(locale('error.minimum_police_required', {police = config.minPacificPolice}), 'error')
+                            exports.qbx_core:Notify(locale('error.minimum_police_required', config.minPacificPolice), 'error')
                         end
                         sleep = 1000
                     end

@@ -70,8 +70,22 @@ local function getThermiteTarget(coords)
     end
 end
 
+---@param doorId integer | string ID or name of the door in ox_doorlock
+local function unlockDoor(doorId)
+    if type(doorId) == 'string' then
+        local door = exports.ox_doorlock:getDoorFromName(doorId)
+        if not door then
+            lib.print.error(('ox_doorlock has no door with the name %s, so it stays closed. If you renamed this door, give it this name again. If it is missing, run qbox.sql of txAdminRecipe'):format(doorId))
+            return
+        end
+        doorId = door.id
+    end
+
+    exports.ox_doorlock:setDoorState(doorId, false)
+end
+
 local function getDoorCoords(doorId)
-    if doorId == 6 then return sharedConfig.bigBanks.pacific.coords[1], 'card' end
+    if doorId == 'BigBankRedCardDoor' then return sharedConfig.bigBanks.pacific.coords[1], 'card' end
 
     for _, bank in pairs(sharedConfig.bigBanks) do
         for i = 1, #bank.thermite do
@@ -218,36 +232,60 @@ RegisterNetEvent('qbx_bankrobbery:server:setBankState', function(bankId)
     changeBankState(bankId, true)
 end)
 
-RegisterNetEvent('qbx_bankrobbery:server:setLockerState', function(bankId, lockerId, state, bool)
-    if (state ~= 'isBusy' and state ~= 'isOpened') or type(bool) ~= 'boolean' then return end
-
-    local bank, locker, bankType = getLocker(bankId, lockerId)
-    if not bank or not bank.isOpened or not isPlayerNearCoords(source, locker.coords, 3.0) then return end
-
-    local session = lockerSessions[locker]
-    if state == 'isBusy' then
-        if bool then
-            if locker.isOpened or locker.isBusy or session then return end
-            if bankType ~= 'small' and exports.ox_inventory:Search(source, 'count', 'drill') < 1 then return end
-
-            locker.isBusy = true
-            lockerSessions[locker] = {
-                source = source,
-                startedAt = os.time(),
-                bankId = bankId,
-                lockerId = lockerId
-            }
-        else
-            if not session or session.source ~= source or locker.isOpened then return end
+---@param source number
+local function releaseLockers(source)
+    for locker, session in pairs(lockerSessions) do
+        if session.source == source then
             locker.isBusy = false
             lockerSessions[locker] = nil
+            TriggerClientEvent('qbx_bankrobbery:client:setLockerState', -1, session.bankId, session.lockerId, 'isBusy', false)
         end
+    end
+end
 
-        TriggerClientEvent('qbx_bankrobbery:client:setLockerState', -1, bankId, lockerId, 'isBusy', locker.isBusy)
+---@param source number
+---@param bankId string | number
+---@param lockerId number
+---@return boolean claimed
+local function claimLocker(source, bankId, lockerId)
+    local bank, locker, bankType = getLocker(bankId, lockerId)
+    if not bank or not bank.isOpened or not isPlayerNearCoords(source, locker.coords, 3.0) then return false end
+    if locker.isOpened or locker.isBusy or lockerSessions[locker] then return false end
+    if bankType ~= 'small' and exports.ox_inventory:Search(source, 'count', 'drill') < 1 then return false end
+
+    releaseLockers(source)
+    locker.isBusy = true
+    lockerSessions[locker] = {
+        source = source,
+        startedAt = os.time(),
+        bankId = bankId,
+        lockerId = lockerId
+    }
+    TriggerClientEvent('qbx_bankrobbery:client:setLockerState', -1, bankId, lockerId, 'isBusy', true)
+    return true
+end
+
+RegisterNetEvent('qbx_bankrobbery:server:setLockerState', function(bankId, lockerId, state, bool)
+    if (state ~= 'isBusy' and state ~= 'isOpened') or type(bool) ~= 'boolean' then return end
+    if state == 'isBusy' and bool then
+        claimLocker(source, bankId, lockerId)
         return
     end
 
-    if not bool or not session or session.source ~= source or os.time() - session.startedAt < 15 then return end
+    local bank, locker, bankType = getLocker(bankId, lockerId)
+    if not bank or not bank.isOpened then return end
+
+    local session = lockerSessions[locker]
+    if state == 'isBusy' then
+        if not session or session.source ~= source or locker.isOpened then return end
+        locker.isBusy = false
+        lockerSessions[locker] = nil
+        TriggerClientEvent('qbx_bankrobbery:client:setLockerState', -1, bankId, lockerId, 'isBusy', false)
+        return
+    end
+
+    if not bool or not session or session.source ~= source or os.time() - session.startedAt < 15
+        or not isPlayerNearCoords(source, locker.coords, 3.0) then return end
     if bankType ~= 'small' and exports.ox_inventory:Search(source, 'count', 'drill') < 1 then return end
 
     locker.isOpened = true
@@ -257,6 +295,12 @@ RegisterNetEvent('qbx_bankrobbery:server:setLockerState', function(bankId, locke
     TriggerClientEvent('qbx_bankrobbery:client:setLockerState', -1, bankId, lockerId, 'isOpened', true)
     TriggerClientEvent('qbx_bankrobbery:client:setLockerState', -1, bankId, lockerId, 'isBusy', false)
 end)
+
+local function giveReward(source, item, amount)
+    local success, reason = exports.ox_inventory:AddItem(source, item, amount)
+    if success or reason ~= 'inventory_full' then return end
+    exports.ox_inventory:CustomDrop('Loot', {{item, amount}}, GetEntityCoords(GetPlayerPed(source)))
+end
 
 RegisterNetEvent('qbx_bankrobbery:server:recieveItem', function(rewardType, bankId, lockerId)
     local src = source
@@ -281,15 +325,15 @@ RegisterNetEvent('qbx_bankrobbery:server:recieveItem', function(rewardType, bank
                 if config.rewardTypes[itemType].type == 'item' then
                     local item = config.lockerRewards['tier'..tier][math.random(#config.lockerRewards['tier'..tier])]
                     local itemAmount = math.random(item.minAmount, item.maxAmount)
-                    exports.ox_inventory:AddItem(src, item.item, itemAmount)
+                    giveReward(src, item.item, itemAmount)
                 elseif config.rewardTypes[itemType].type == 'money' then
-                    exports.ox_inventory:AddItem(src, 'black_money', math.random(20000, 30000))
+                    giveReward(src, 'black_money', math.random(20000, 30000))
                 end
             else
-                exports.ox_inventory:AddItem(src, 'security_card_01', 1)
+                giveReward(src, 'security_card_01', 1)
             end
         else
-            exports.ox_inventory:AddItem(src, 'weapon_stungun', 1)
+            giveReward(src, 'weapon_stungun', 1)
         end
     elseif rewardType == 'paleto' then
         local itemType = math.random(#config.rewardTypes)
@@ -303,15 +347,15 @@ RegisterNetEvent('qbx_bankrobbery:server:recieveItem', function(rewardType, bank
                  if config.rewardTypes[itemType].type == 'item' then
                     local item = config.lockerRewardsPaleto['tier'..tier][math.random(#config.lockerRewardsPaleto['tier'..tier])]
                     local itemAmount = math.random(item.minAmount, item.maxAmount)
-                    exports.ox_inventory:AddItem(src, item.item, itemAmount)
+                    giveReward(src, item.item, itemAmount)
                  elseif config.rewardTypes[itemType].type == 'money' then
-                    exports.ox_inventory:AddItem(src, 'black_money', math.random(10000, 40000))
+                    giveReward(src, 'black_money', math.random(10000, 40000))
                  end
             else
-                exports.ox_inventory:AddItem(src, 'security_card_02', 1)
+                giveReward(src, 'security_card_02', 1)
             end
         else
-            exports.ox_inventory:AddItem(src, 'weapon_vintagepistol', 1)
+            giveReward(src, 'weapon_vintagepistol', 1)
         end
     elseif rewardType == 'pacific' then
         local itemType = math.random(#config.rewardTypes)
@@ -328,20 +372,20 @@ RegisterNetEvent('qbx_bankrobbery:server:recieveItem', function(rewardType, bank
                     local maxAmount
                     if tier == 3 then maxAmount = 7 elseif tier == 2 then maxAmount = 18 else maxAmount = 25 end
                     local itemAmount = math.random(maxAmount)
-                    exports.ox_inventory:AddItem(src, item.item, itemAmount)
+                    giveReward(src, item.item, itemAmount)
                 elseif config.rewardTypes[itemType].type == 'money' then
-                    exports.ox_inventory:AddItem(src, 'black_money', math.random(10000, 40000))
+                    giveReward(src, 'black_money', math.random(10000, 40000))
                 end
             else
-                exports.ox_inventory:AddItem(src, 'black_money', math.random(10000, 40000))
+                giveReward(src, 'black_money', math.random(10000, 40000))
             end
         else
             local chance = math.random(1, 2)
             local odd = math.random(1, 2)
             if chance == odd then
-                exports.ox_inventory:AddItem(src, 'weapon_microsmg', 1)
+                giveReward(src, 'weapon_microsmg', 1)
             else
-                exports.ox_inventory:AddItem(src, 'weapon_minismg', 1)
+                giveReward(src, 'weapon_minismg', 1)
             end
         end
     end
@@ -394,6 +438,7 @@ AddEventHandler('qbx_bankrobbery:server:SetSmallBankTimeout', function(bankId)
                 locker.rewardOwner = nil
                 lockerSessions[locker] = nil
             end
+            sharedConfig.smallBanks[bankId].isOpened = false
             TriggerClientEvent('qbx_bankrobbery:client:ResetFleecaLockers', -1, bankId)
             timeOut = false
             robberyBusy = false
@@ -482,7 +527,7 @@ RegisterNetEvent('qbx_bankrobbery:server:removeBankCard', function(number)
     if number == '01' then
         bankAuthorizations[src] = { bankId = bankId, expires = os.time() + 30 }
     else
-        gateAuthorizations[src] = { doorId = 6, expires = os.time() + 30 }
+        gateAuthorizations[src] = { doorId = 'BigBankRedCardDoor', expires = os.time() + 30 }
     end
 end)
 
@@ -499,7 +544,7 @@ RegisterNetEvent('thermite:StartServerFire', function()
 end)
 
 RegisterNetEvent('qbx_bankrobbery:server:OpenGate', function(currentGate, state)
-    if type(currentGate) ~= 'number' or state ~= false then return end
+    if state ~= false then return end
 
     local coords, authorizationType = getDoorCoords(currentGate)
     if not coords then return end
@@ -516,7 +561,7 @@ RegisterNetEvent('qbx_bankrobbery:server:OpenGate', function(currentGate, state)
         thermiteAuthorizations[source] = nil
     end
 
-    exports.ox_doorlock:setDoorState(currentGate, false)
+    unlockDoor(currentGate)
 end)
 
 RegisterNetEvent('thermite:StopFires', function()
@@ -526,6 +571,8 @@ RegisterNetEvent('thermite:StopFires', function()
 end)
 
 -- Callbacks
+lib.callback.register('qbx_bankrobbery:server:claimLocker', claimLocker)
+
 lib.callback.register('qbx_bankrobbery:server:isRobberyActive', function()
     return robberyBusy
 end)
@@ -589,14 +636,7 @@ AddEventHandler('playerDropped', function()
     bankAuthorizations[source] = nil
     gateAuthorizations[source] = nil
     thermiteAuthorizations[source] = nil
-
-    for locker, session in pairs(lockerSessions) do
-        if session.source == source then
-            locker.isBusy = false
-            lockerSessions[locker] = nil
-            TriggerClientEvent('qbx_bankrobbery:client:setLockerState', -1, session.bankId, session.lockerId, 'isBusy', false)
-        end
-    end
+    releaseLockers(source)
 
     for _, bank in pairs(sharedConfig.smallBanks) do
         for _, locker in pairs(bank.lockers) do

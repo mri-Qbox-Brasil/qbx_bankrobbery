@@ -12,7 +12,7 @@ RegisterNetEvent('qbx_bankrobbery:UseBankcardA', function()
     local isBusy = lib.callback.await('qbx_bankrobbery:server:isRobberyActive', false)
     if isBusy then return exports.qbx_core:Notify(locale('error.security_lock_active'), 'error', 5500) end
 
-    if CurrentCops < config.minPaletoPolice then return exports.qbx_core:Notify(locale('error.minimum_police_required', {police = config.minPaletoPolice}), 'error') end
+    if CurrentCops < config.minPaletoPolice then return exports.qbx_core:Notify(locale('error.minimum_police_required', config.minPaletoPolice), 'error') end
     if paletoConfig.isOpened then return exports.qbx_core:Notify(locale('error.bank_already_open'), 'error') end
 
     if lib.progressBar({
@@ -38,6 +38,7 @@ RegisterNetEvent('qbx_bankrobbery:UseBankcardA', function()
         if copsCalled or not paletoConfig.alarm then return end
         TriggerServerEvent('qbx_bankrobbery:server:callCops', 'paleto', 0, paletoConfig.coords)
         copsCalled = true
+        SetTimeout(60000 * config.outlawCooldown, function() copsCalled = false end)
     else -- if canceled
         exports.qbx_core:Notify(locale('error.cancel_message'), 'error')
     end
@@ -81,7 +82,7 @@ CreateThread(function()
             exports.ox_target:addBoxZone({
                 coords = paletoConfig.lockers[k].coords,
                 size = vec3(1, 1, 2),
-                rotationg = paletoConfig.heading.closed,
+                rotation = paletoConfig.heading.closed,
                 debug = config.debugPoly,
                 drawSprite = true,
                 options = {
@@ -91,7 +92,7 @@ CreateThread(function()
                         icon = 'fa-solid fa-vault',
                         distance = 1.5,
                         canInteract = function()
-                            return not isDrilling and paletoConfig.isOpened and not paletoConfig.lockers[k].isBusy and not paletoConfig.lockers[k].isopened
+                            return not isDrilling and paletoConfig.isOpened and not paletoConfig.lockers[k].isBusy and not paletoConfig.lockers[k].isOpened
                         end,
                         onSelect = function()
                             OpenLocker('paleto', k)
@@ -107,7 +108,7 @@ CreateThread(function()
                 rotation = paletoConfig.heading.closed,
                 debug = config.debugPoly,
                 onEnter = function()
-                    if not isDrilling and paletoConfig.isOpened and not paletoConfig.lockers[k].isBusy and not paletoConfig.lockers[k].isopened then
+                    if not isDrilling and paletoConfig.isOpened and not paletoConfig.lockers[k].isBusy and not paletoConfig.lockers[k].isOpened then
                         lib.showTextUI(locale('general.break_safe_open_option_drawtext'), {position = 'right-center'})
                         currentLocker = k
                     end
@@ -133,7 +134,7 @@ CreateThread(function()
                         if CurrentCops >= config.minPaletoPolice then
                             OpenLocker('paleto', currentLocker)
                         else
-                            exports.qbx_core:Notify(locale('error.minimum_police_required', {police = config.minPaletoPolice}), 'error')
+                            exports.qbx_core:Notify(locale('error.minimum_police_required', config.minPaletoPolice), 'error')
                         end
                         sleep = 1000
                     end
